@@ -1,0 +1,29 @@
+# Single-container build for managed hosts (Railway): nginx (static app + media, proxy /api)
+# and the Node API in one image. Persistent data lives in /data (mount a volume there).
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
+WORKDIR /app
+COPY frontend/package.json frontend/package-lock.json* ./
+RUN npm ci 2>/dev/null || npm install
+COPY frontend/ ./
+RUN npm run build
+
+FROM alpine/git AS media
+RUN git clone --depth 1 https://github.com/hasaneyldrm/exercises-dataset /tmp/ds \
+ && mkdir -p /out/img /out/gif \
+ && cp /tmp/ds/images/*.jpg /out/img/ && cp /tmp/ds/videos/*.gif /out/gif/
+
+FROM node:22-alpine
+RUN apk add --no-cache nginx gettext
+WORKDIR /srv/api
+COPY api/package.json api/package-lock.json* ./
+RUN npm install --omit=dev && npm cache clean --force
+COPY api/server.js ./
+COPY --from=build /app/dist /usr/share/nginx/html
+COPY --from=media /out/img /usr/share/nginx/html/img
+COPY --from=media /out/gif /usr/share/nginx/html/gif
+COPY deploy/nginx.conf.template /etc/nginx/nginx.conf.template
+COPY deploy/start.sh /start.sh
+RUN chmod +x /start.sh
+ENV NODE_ENV=production DATA_DIR=/data
+EXPOSE 8080
+CMD ["/start.sh"]
